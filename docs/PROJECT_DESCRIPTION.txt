@@ -1,0 +1,1 @@
+面向 Agent 开发初学者的 DeepResearch 云端复现项目，集成 Qwen 证据问答模型的 QLoRA SFT、GRPO 强化学习、SwanLab 实验追踪与 AutoDL 单卡运行指南。

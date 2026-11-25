@@ -1,0 +1,46 @@
+# 验收记录
+
+日期：2026-11-25。验证环境为 Windows、Python 3.12.7、PyTorch 2.9.1+cpu；目标运行环境是 AutoDL Linux、Python 3.11、CUDA PyTorch。CPU 验证不代表已经在目标 GPU 上实测。
+
+## 已完成
+
+最终完整测试：`25 passed`；Ruff 无错误，`pip check` 无依赖冲突。
+
+- 固定上游 commit，检查实际目录、原模型接口、原 DAG／Planner／Summarizer／Red-Blue／Memory 模块。
+- 只读核实 ModelScope 镜像 raw 文件列表、固定 revision、SHA256；用 HTTP Range 验证下载端点返回原始 JSON，另一个元数据端点返回的是 Git LFS 指针。
+- 安装 requirements 和开发依赖，`pip check` 无冲突；Torch 在本地使用 CPU wheel。
+- CPU 合约测试：来源格式统一、缺失标签拒绝、gold 句索引校验、固定种子与不重叠划分、提示词不读取参考标签、gold-blind token 预算、完整句选择、回答损失掩码、JSON／奖励与虚构引用、数据 hash 校验、适配器路径和模型身份检查。
+- 使用原 Planner、DAG 和 Orchestrator，与模拟证据模型跑通两个有依赖的任务及原 Summarizer；不调用外部 LLM。
+- 完整模式测试使用原记忆、压缩与 Red-Blue 模块，只有模型响应和 embedder 被替换为测试对象；成功保存 SQLite 和审查历史。这不是语义压缩效果或审查准确性的验证。
+- 使用固定库版本构造 SFTConfig、GRPOConfig、实际 SFTTrainer 与 GRPOTrainer。用微小随机 CPU 模型验证已有 PEFT 适配器的保存和继续加载，检查数据列与 collator。**没有调用 train()，也没有 optimizer 更新。**
+- 下载真实 Qwen 的 tokenizer/config（没有下载语言模型权重），使用其 chat template 运行人工样例 prepare。逐条检查 130 个提示 tokens 被 -100 屏蔽，只保留 21 个目标 tokens（JSON 与结束标记）参与损失。
+- Ruff 静态检查、Python 编译、CLI help／mock、Bash 语法与 PowerShell 发布脚本语法检查。
+
+复查命令：
+
+```bash
+python -m pytest tests_cloud -q
+python -m ruff check cloud_research tests_cloud
+python -m pip check
+python -m compileall -q cloud_research tests_cloud
+git diff --check
+bash -n scripts/cloud/setup_autodl.sh
+bash -n scripts/cloud/run_pipeline.sh
+```
+
+轻量 CI 只安装 CPU 合约测试需要的依赖，跳过需要 Torch/TRL 的实际库测试。PEFT 对本地微小随机测试模型保存时可能提示没有基础模型 config 路径；这是测试构造方式的提示，不是从真实 Qwen 下载失败。
+
+## 待你在 AutoDL 完成
+
+- [ ] 在 Python 3.11 新环境安装 CUDA wheel 与依赖，`pip check` 无冲突，`cloud_research check` 显示 GPU/BF16 支持。
+- [ ] 下载真实基础模型，准备完整真实 HotpotQA 数据，核对 manifest 的数量、覆盖率和来源指纹。
+- [ ] 在默认 24GB 或短上下文配置下实际启动 SFT，确认 finite loss、非零 trainable params、显存未溢出。
+- [ ] SwanLab 云端显示真实 SFT loss、学习率、显存；不要把 offline 或 mock 当作云端成果。
+- [ ] SFT 生成 final 和完整 checkpoint；中断后从 checkpoint 恢复，检查 global_step／学习率继续。
+- [ ] GRPO 从 SFT 适配器继续，观察答案奖励、引用奖励、格式分、组内奖励差异和生成长度。
+- [ ] GRPO 保存与恢复；SwanLab 显示真实奖励曲线。
+- [ ] 同一 test／同一解码参数分别评测 base、SFT、GRPO，核对逐题输出与云端指标一致。
+- [ ] 本地材料、真实联网、完整记忆／压缩／红蓝模式生成报告，人工抽查 trace、引用与原文。
+- [ ] 如需导出，检查合并权重加载后与适配器推理结果一致（容许浮点精度差异）。
+
+未运行真实训练、GPU 推理、GPU 恢复训练或云端实验，没有租卡、没有填写实验分数。真实租卡时间、费用、吞吐量、峰值显存、改进幅度均待实测。

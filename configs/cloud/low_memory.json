@@ -1,0 +1,9 @@
+{
+  "seed": 42,
+  "max_prompt_tokens": 768,
+  "max_completion_tokens": 128,
+  "max_length": 1024,
+  "save_steps": 25,
+  "sft": {"gradient_accumulation_steps": 8, "learning_rate": 0.0002, "max_steps": 300},
+  "grpo": {"gradient_accumulation_steps": 4, "learning_rate": 0.000005, "max_steps": 100, "num_generations": 2}
+}

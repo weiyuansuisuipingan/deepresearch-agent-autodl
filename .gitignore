@@ -213,3 +213,10 @@ htmlcov/
 *.log
 # 保留 outputs 目录下的报告文件，只忽略日志
 outputs/**/*.log
+
+# Cloud reproduction runtime files
+.venv-check/
+outputs/
+swanlog/
+models/
+*.partial
