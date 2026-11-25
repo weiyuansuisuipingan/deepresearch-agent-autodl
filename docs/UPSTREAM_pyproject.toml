@@ -3,9 +3,9 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "deepresearch-agent-autodl"
-version = "0.2.0"
-description = "DeepResearch evidence QA with QLoRA SFT, GRPO, SwanLab and AutoDL"
+name = "deep-research-agent"
+version = "0.1.0"
+description = "基于自进化+对抗降噪的DeepResearch Agent"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
@@ -81,7 +81,7 @@ run-eval = "scripts.run_eval:main"
 run-ablation = "scripts.run_ablation:main"
 run-benchmark = "scripts.run_benchmark:main"
 run-judge = "scripts.run_judge:main"
-cloud-research = "cloud_research.__main__:main"
+run-evolution = "scripts.run_evolution:main"
 
 [project.urls]
 Homepage = "https://github.com/your-org/deep-research-agent"
@@ -89,9 +89,7 @@ Repository = "https://github.com/your-org/deep-research-agent"
 Issues = "https://github.com/your-org/deep-research-agent/issues"
 
 [tool.setuptools]
-
-[tool.setuptools.packages.find]
-include = ["src*", "evaluation*", "scripts*", "cloud_research*"]
+packages = ["src", "evaluation", "scripts", "configs"]
 
 [tool.setuptools.package-data]
 configs = ["*.yaml", "**/*.yaml"]
