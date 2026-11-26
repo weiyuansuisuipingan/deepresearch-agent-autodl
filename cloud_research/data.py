@@ -57,7 +57,7 @@ def unique_rows(rows):
     return result
 
 
-def partition(train, validation, sizes=(5000, 1000, 500, 500), seed=42):
+def partition(train, validation, sizes=(5000, 1000, 500, 500), seed=42, audit=None):
     def index_unique(rows, label):
         if iter(rows) is rows:
             raise ValueError("Data source must be replayable; use RawJsonRows or a sequence")
@@ -92,24 +92,41 @@ def partition(train, validation, sizes=(5000, 1000, 500, 500), seed=42):
     if any(n <= 0 for n in sizes) or len(train) < sum(sizes[:3]) or len(validation) < sizes[3]:
         raise ValueError(f"Insufficient unique labelled rows: train={len(train)}, validation={len(validation)}, requested={sizes}")
     a, b, c, d = sizes
-    def materialize(source, selected):
-        offsets = {r["offset"] for r in selected}
-        last = max(offsets)
-        found = {}
-        for offset, raw in enumerate(source):
-            if offset in offsets:
-                found[offset] = normalize_row(raw)
-            if offset >= last:
-                break
-        if len(found) != len(offsets):
-            raise ValueError("Raw dataset changed between indexing and sampling")
-        rows = [found[r["offset"]] for r in selected]
-        if any(row["id"] != item["id"] or normalize_answer(row["question"]) != item["question"]
-               for row, item in zip(rows, selected, strict=True)):
-            raise ValueError("Raw dataset changed between indexing and sampling")
-        return rows
-    selected = materialize(train_source, train[:a+b+c])
-    test = materialize(validation_source, validation[:d])
+    def materialize(source, candidates, needed, label):
+        found, cursor = {}, 0
+        while True:
+            # A small reserve lets malformed public annotations be replaced in
+            # the same seeded candidate order without another full-file scan.
+            end = min(len(candidates), max(needed + 32, cursor + 32))
+            batch = {r["offset"]: r for r in candidates[cursor:end]}
+            last = max(batch)
+            seen = set()
+            for offset, raw in enumerate(source):
+                if offset in batch:
+                    item = batch[offset]
+                    if raw.get("id", raw.get("_id")) != item["id"] or normalize_answer(raw["question"]) != item["question"]:
+                        raise ValueError("Raw dataset changed between indexing and sampling")
+                    seen.add(offset)
+                    try:
+                        found[offset] = normalize_row(raw)
+                    except (ValueError, KeyError, TypeError) as error:
+                        if audit is None:
+                            raise
+                        audit.setdefault("rejected_candidates", []).append(
+                            dict(pool=label, id=item["id"], reason=str(error)))
+                        print(f"Rejected invalid {label} annotation {item['id']}: {error}", flush=True)
+                if offset >= last:
+                    break
+            if len(seen) != len(batch):
+                raise ValueError("Raw dataset changed between indexing and sampling")
+            cursor = end
+            rows = [found[r["offset"]] for r in candidates[:cursor] if r["offset"] in found]
+            if len(rows) >= needed:
+                return rows[:needed]
+            if cursor == len(candidates):
+                raise ValueError(f"Insufficient valid {label} annotations: need={needed}, found={len(rows)}")
+    selected = materialize(train_source, train, a+b+c, "train")
+    test = materialize(validation_source, validation, d, "validation")
     return dict(sft=selected[:a], grpo=selected[a:a+b], dev=selected[a+b:a+b+c], test=test)
 
 
@@ -174,13 +191,14 @@ def prepare(args):
     tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
     train, validation, provenance = load_source(args)
     print("Indexing raw questions and selecting disjoint splits...", flush=True)
-    partitions = partition(train, validation, tuple(args.sizes), args.seed)
+    annotation_audit = {"rejected_candidates": []}
+    partitions = partition(train, validation, tuple(args.sizes), args.seed, audit=annotation_audit)
     out = Path(args.output)
     if (out / "manifest.json").exists():
         raise FileExistsError("Prepared dataset already exists; use a new --output to preserve provenance")
     manifest = dict(source=provenance, seed=args.seed, max_prompt_tokens=args.max_prompt_tokens,
                     model=str(Path(args.model).resolve()), tokenizer_sha256=sha256(Path(args.model) / "tokenizer_config.json"),
-                    license="CC-BY-SA-4.0", splits={})
+                    license="CC-BY-SA-4.0", annotation_audit=annotation_audit, splits={})
     for name, rows in partitions.items():
         kept = []
         for index, row in enumerate(rows, 1):

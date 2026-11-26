@@ -100,7 +100,8 @@ def test_streaming_partition_preserves_original_sampling(seed, tmp_path, monkeyp
     monkeypatch.setattr(data, "normalize_row", record_normalization)
     actual = partition(RawJsonRows(tmp_path / "train.json"), RawJsonRows(tmp_path / "validation.jsonl"), (5, 3, 2, 4), seed)
     assert actual == expected
-    assert len(calls) == 14  # Only sampled rows expand their context into evidence.
+    assert len(calls) <= 14 + 64  # Only a sampled candidate window expands evidence.
+    assert len(calls) < len(train_raw) + len(validation_raw)
 
 
 def test_raw_json_stream_bom_and_invalid_root(tmp_path):
@@ -116,6 +117,21 @@ def test_raw_json_stream_bom_and_invalid_root(tmp_path):
 def test_partition_rejects_one_shot_iterators():
     with pytest.raises(ValueError, match="replayable"):
         partition(iter([raw(i) for i in range(10)]), [raw(20)], (1, 1, 1, 1))
+
+
+def test_invalid_annotations_are_audited_and_replaced_deterministically():
+    train = [raw(i) for i in range(30)]
+    validation = [raw(i) for i in range(40, 50)]
+    train[3]["supporting_facts"][0][1] = 999
+    validation[2]["supporting_facts"][0][1] = 999
+    audit = {}
+    parts = partition(train, validation, (5, 3, 2, 4), audit=audit)
+    assert {r["id"] for r in audit["rejected_candidates"]} == {"id-3", "id-42"}
+    assert [len(parts[k]) for k in ["sft", "grpo", "dev", "test"]] == [5, 3, 2, 4]
+    assert not {"id-3", "id-42"} & {r["id"] for rows in parts.values() for r in rows}
+    assert parts == partition(train, validation, (5, 3, 2, 4), audit={})
+    with pytest.raises(ValueError, match="resolve"):
+        partition(train, validation, (5, 3, 2, 4))
 
 
 def test_prompt_does_not_use_reference_labels():
