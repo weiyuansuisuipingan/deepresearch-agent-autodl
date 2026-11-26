@@ -3,7 +3,7 @@ import json
 import random
 from pathlib import Path
 
-from .io import read_rows, sha256, write_json, write_rows
+from .io import RawJsonRows, read_rows, sha256, write_json, write_rows
 from .schema import fit_evidence, make_prompt, normalize_answer
 
 
@@ -58,18 +58,59 @@ def unique_rows(rows):
 
 
 def partition(train, validation, sizes=(5000, 1000, 500, 500), seed=42):
-    train, validation = unique_rows(train), unique_rows(validation)
+    def index_unique(rows, label):
+        if iter(rows) is rows:
+            raise ValueError("Data source must be replayable; use RawJsonRows or a sequence")
+        ids, questions, index = set(), set(), []
+        for offset, raw in enumerate(rows):
+            rid, question, answer = raw.get("id", raw.get("_id")), raw.get("question"), raw.get("answer")
+            if not isinstance(rid, str) or not rid:
+                raise ValueError("Missing HotpotQA id/_id")
+            if not isinstance(question, str) or not question.strip() or not isinstance(answer, str) or not answer.strip():
+                raise ValueError(f"{rid}: missing question/answer (unlabelled test data is not supported)")
+            q = normalize_answer(question)
+            if rid not in ids and q not in questions:
+                ids.add(rid)
+                questions.add(q)
+                index.append(dict(id=rid, question=q, offset=offset))
+            if (offset + 1) % 10000 == 0:
+                print(f"Scanning {label}: {offset + 1} rows", flush=True)
+        print(f"Indexed {label}: {len(index)} unique labelled questions", flush=True)
+        return index
+
+    # Keep only IDs/question keys in memory. Expand evidence only after sampling.
+    train_source, validation_source = train, validation
+    validation = index_unique(validation_source, "validation")
+    train = index_unique(train_source, "train")
     # Official validation is held out; remove overlaps from the training pool.
     held_ids = {r["id"] for r in validation}
-    held_questions = {normalize_answer(r["question"]) for r in validation}
-    train = [r for r in train if r["id"] not in held_ids and normalize_answer(r["question"]) not in held_questions]
+    held_questions = {r["question"] for r in validation}
+    train = [r for r in train if r["id"] not in held_ids and r["question"] not in held_questions]
     rng = random.Random(seed)
     rng.shuffle(train)
     rng.shuffle(validation)
     if any(n <= 0 for n in sizes) or len(train) < sum(sizes[:3]) or len(validation) < sizes[3]:
         raise ValueError(f"Insufficient unique labelled rows: train={len(train)}, validation={len(validation)}, requested={sizes}")
     a, b, c, d = sizes
-    return dict(sft=train[:a], grpo=train[a:a+b], dev=train[a+b:a+b+c], test=validation[:d])
+    def materialize(source, selected):
+        offsets = {r["offset"] for r in selected}
+        last = max(offsets)
+        found = {}
+        for offset, raw in enumerate(source):
+            if offset in offsets:
+                found[offset] = normalize_row(raw)
+            if offset >= last:
+                break
+        if len(found) != len(offsets):
+            raise ValueError("Raw dataset changed between indexing and sampling")
+        rows = [found[r["offset"]] for r in selected]
+        if any(row["id"] != item["id"] or normalize_answer(row["question"]) != item["question"]
+               for row, item in zip(rows, selected, strict=True)):
+            raise ValueError("Raw dataset changed between indexing and sampling")
+        return rows
+    selected = materialize(train_source, train[:a+b+c])
+    test = materialize(validation_source, validation[:d])
+    return dict(sft=selected[:a], grpo=selected[a:a+b], dev=selected[a+b:a+b+c], test=test)
 
 
 def prepare_record(row, tokenizer, max_prompt_tokens, require_all_gold=True):
@@ -88,13 +129,13 @@ def load_source(args):
     if args.source == "local":
         if not args.train_file or not args.validation_file:
             raise ValueError("local requires --train-file and --validation-file")
-        return read_rows(args.train_file), read_rows(args.validation_file), {
+        return RawJsonRows(args.train_file), RawJsonRows(args.validation_file), {
             "source": "local", "train_sha256": sha256(args.train_file),
             "validation_sha256": sha256(args.validation_file)}
     if args.source == "huggingface":
         from datasets import load_dataset
         ds = load_dataset("hotpotqa/hotpot_qa", "distractor", revision=args.revision)
-        return list(ds["train"]), list(ds["validation"]), {
+        return ds["train"], ds["validation"], {
             "source": "huggingface", "dataset": "hotpotqa/hotpot_qa", "subset": "distractor",
             "requested_revision": args.revision,
             "fingerprints": {k: v._fingerprint for k, v in ds.items()}}
@@ -123,7 +164,7 @@ def load_source(args):
                 raise ValueError(f"{filename}: ModelScope SHA256 mismatch; refusing unverified data")
             temporary.replace(path)
         paths.append(path)
-    return read_rows(paths[0]), read_rows(paths[1]), {
+    return RawJsonRows(paths[0]), RawJsonRows(paths[1]), {
         "source": "modelscope", "dataset": "OpenDataLab/HotpotQA", "revision": revision,
         "train_sha256": files[0][1], "validation_sha256": files[1][1]}
 
@@ -132,6 +173,7 @@ def prepare(args):
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
     train, validation, provenance = load_source(args)
+    print("Indexing raw questions and selecting disjoint splits...", flush=True)
     partitions = partition(train, validation, tuple(args.sizes), args.seed)
     out = Path(args.output)
     if (out / "manifest.json").exists():
@@ -140,8 +182,13 @@ def prepare(args):
                     model=str(Path(args.model).resolve()), tokenizer_sha256=sha256(Path(args.model) / "tokenizer_config.json"),
                     license="CC-BY-SA-4.0", splits={})
     for name, rows in partitions.items():
-        processed = [prepare_record(r, tokenizer, args.max_prompt_tokens, name in {"sft", "grpo"}) for r in rows]
-        kept = [r for r in processed if r is not None]
+        kept = []
+        for index, row in enumerate(rows, 1):
+            processed = prepare_record(row, tokenizer, args.max_prompt_tokens, name in {"sft", "grpo"})
+            if processed is not None:
+                kept.append(processed)
+            if index % 250 == 0 or index == len(rows):
+                print(f"Preparing {name}: {index}/{len(rows)}, kept={len(kept)}", flush=True)
         if not kept:
             raise ValueError(f"{name}: no usable samples; increase prompt budget")
         path = out / f"{name}.jsonl"

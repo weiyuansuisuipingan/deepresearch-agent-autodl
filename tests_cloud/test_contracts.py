@@ -5,8 +5,8 @@ from itertools import combinations
 
 import pytest
 
-from cloud_research.data import normalize_row, partition, prepare_record, verified_rows
-from cloud_research.io import sha256, write_json, write_rows
+from cloud_research.data import normalize_row, partition, prepare_record, unique_rows, verified_rows
+from cloud_research.io import RawJsonRows, sha256, write_json, write_rows
 from cloud_research.model import model_identity, validate_adapter
 from cloud_research.schema import (answer_f1, answer_reward, citation_reward, fit_evidence,
                                    format_reward, make_prompt, parse_prediction, score_prediction)
@@ -72,6 +72,50 @@ def test_disjoint_seeded_splits_and_overlap_removal():
     assert not {r["id"] for name in ("sft", "grpo", "dev") for r in parts[name]} & {r["_id"] for r in dev}
     with pytest.raises(ValueError, match="Insufficient"):
         partition(train, dev)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 42])
+def test_streaming_partition_preserves_original_sampling(seed, tmp_path, monkeypatch):
+    import random
+    import cloud_research.data as data
+    from cloud_research.schema import normalize_answer
+    train_raw = [raw(i) for i in range(60)] + [raw(2), raw(8)]
+    validation_raw = [raw(i) for i in range(50, 70)] + [raw(51)]
+    # Prior algorithm is the reference for exact IDs, order, and normalized content.
+    old_train, old_val = unique_rows(train_raw), unique_rows(validation_raw)
+    held_ids = {r["id"] for r in old_val}
+    held_q = {normalize_answer(r["question"]) for r in old_val}
+    old_train = [r for r in old_train if r["id"] not in held_ids and normalize_answer(r["question"]) not in held_q]
+    rng = random.Random(seed)
+    rng.shuffle(old_train)
+    rng.shuffle(old_val)
+    expected = dict(sft=old_train[:5], grpo=old_train[5:8], dev=old_train[8:10], test=old_val[:4])
+    write_json(tmp_path / "train.json", train_raw)
+    write_rows(tmp_path / "validation.jsonl", validation_raw)
+    calls = []
+    original = data.normalize_row
+    def record_normalization(row):
+        calls.append(row["_id"])
+        return original(row)
+    monkeypatch.setattr(data, "normalize_row", record_normalization)
+    actual = partition(RawJsonRows(tmp_path / "train.json"), RawJsonRows(tmp_path / "validation.jsonl"), (5, 3, 2, 4), seed)
+    assert actual == expected
+    assert len(calls) == 14  # Only sampled rows expand their context into evidence.
+
+
+def test_raw_json_stream_bom_and_invalid_root(tmp_path):
+    path = tmp_path / "rows.json"
+    path.write_text(json.dumps([raw(1)]), encoding="utf-8-sig")
+    source = RawJsonRows(path)
+    assert list(source) == list(source) == [raw(1)]
+    path.write_text('{"not":"an array"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON array"):
+        list(RawJsonRows(path))
+
+
+def test_partition_rejects_one_shot_iterators():
+    with pytest.raises(ValueError, match="replayable"):
+        partition(iter([raw(i) for i in range(10)]), [raw(20)], (1, 1, 1, 1))
 
 
 def test_prompt_does_not_use_reference_labels():

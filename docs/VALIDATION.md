@@ -4,7 +4,9 @@
 
 ## 已完成
 
-最终完整测试：`25 passed`；Ruff 无错误，`pip check` 无依赖冲突。
+首次完整测试：`25 passed`；Ruff 无错误，`pip check` 无依赖冲突。
+
+2026-11-27 更新：针对 AutoDL 无卡容器仅分配 2GB 内存、原始 JSON 载入阶段进程被终止的情况，改为两遍流式处理。新增 JSON/JSONL、BOM、重复题、验证集重叠及三组随机种子的抽样一致性测试，确认只对选中的样本展开证据。更新后本地完整测试为 `30 passed`，仍未执行真实训练。
 
 - 固定上游 commit，检查实际目录、原模型接口、原 DAG／Planner／Summarizer／Red-Blue／Memory 模块。
 - 只读核实 ModelScope 镜像 raw 文件列表、固定 revision、SHA256；用 HTTP Range 验证下载端点返回原始 JSON，另一个元数据端点返回的是 Git LFS 指针。
