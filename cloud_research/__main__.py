@@ -1,6 +1,7 @@
 """Run `python -m cloud_research --help`. All expensive imports are lazy."""
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -76,6 +77,11 @@ def main(argv=None):
                                                        requested_revision=args.revision, path=str(path)))
         print(str(Path(path).resolve()))
     elif args.command == "prepare":
+        # Tokenization needs no model backend. Avoid importing CUDA PyTorch into
+        # memory-limited CPU-only preprocessing containers.
+        for variable in ("USE_TORCH", "USE_TF", "USE_FLAX"):
+            os.environ[variable] = "0"
+        print("Tokenizer-only preprocessing: model backends intentionally disabled; no GPU required.", flush=True)
         from .data import prepare
         prepare(args)
     elif args.command in {"train", "evaluate", "export"}:

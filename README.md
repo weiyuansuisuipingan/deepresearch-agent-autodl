@@ -112,6 +112,8 @@ python -m cloud_research prepare --source local \
 
 原始 JSON 使用 `ijson` 流式读取：第一遍仅索引 ID 和问题，按固定种子抽样后，第二遍只展开入选样本的证据。抽样顺序与原来整份载入的算法保持一致。终端会显示索引及每 250 条样本的处理进度。AutoDL 无卡模式可能只分配 2GB 内存，主机规格里显示的内存不一定是当前容器限额；流式处理用于降低这一步的内存占用，不改变训练硬件要求。
 
+`prepare` 命令只使用分词器，会在该进程中禁用 Transformers 的模型后端，避免为 CPU 预处理加载 CUDA/PyTorch 库。如果出现“only tokenizers, configuration and file/data utilities can be used”的提示，这是本步骤的预期设置；不会改变之后单独启动的训练进程。
+
 把段落拆成带 ID 的句子；只按问题与候选证据做词法相关度排序，再按分词器实际 token 数保留完整句子。这个过程不读取答案或 gold 支持事实。默认提示词预算 1536 tokens；预算后缺失 gold 证据的 SFT／GRPO 样本会剔除，实际训练条数因此可能小于抽取条数。开发集、最终评测集不因 gold 覆盖不足而剔除，报告可见证据覆盖率。`manifest.json` 记录抽取数、保留数、丢弃数、ID、来源指纹与输出 SHA256。
 
 数据主要为英文。SFT 的标准输出形如：
