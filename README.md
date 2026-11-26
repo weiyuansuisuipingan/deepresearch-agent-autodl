@@ -2,7 +2,7 @@
 
 面向 Agent 开发初学者的 DeepResearch 云端复现项目，集成 Qwen 证据问答模型的 QLoRA SFT、GRPO 强化学习、SwanLab 实验追踪与 AutoDL 单卡运行指南。
 
-**本仓库交付训练代码，不附带训练好的模型或实验成绩。** 下载 GitHub 仓库得到的是程序；基础权重需要另行下载，微调适配器需要你启动训练后生成。尚未实测 GPU 显存、训练时间或效果，不保证 GRPO 一定提升指标。
+**本仓库交付训练代码，不附带训练好的模型或实验成绩。** 下载 GitHub 仓库得到的是程序；基础权重需要另行下载，微调适配器需要你启动训练后生成。已在 AutoDL RTX 4090 上完成数据准备和单条 4-bit 推理检查，尚未实测真实训练的显存、耗时或效果，不保证 GRPO 一定提升指标。检查范围见 [验收记录](docs/VALIDATION.md)。
 
 本项目基于 [qiqihezh/deepresearch-agent](https://github.com/qiqihezh/deepresearch-agent)，固定上游提交 `3c59892d459c95a747166cd3c9573093c0794109`。上游原文与许可情况见 [来源说明](docs/PROVENANCE.md)，本项目检查记录见 [验收记录](docs/VALIDATION.md)。
 

@@ -1,6 +1,6 @@
 # 验收记录
 
-日期：2026-11-25。验证环境为 Windows、Python 3.12.7、PyTorch 2.9.1+cpu；目标运行环境是 AutoDL Linux、Python 3.11、CUDA PyTorch。CPU 验证不代表已经在目标 GPU 上实测。
+首次验证日期：2026-11-25，环境为 Windows、Python 3.12.7、PyTorch 2.9.1+cpu。2026-11-27 的 AutoDL Linux / Python 3.12.3 / RTX 4090 实测增补见后文；两类检查均未启动真实训练。
 
 ## 已完成
 
@@ -17,7 +17,7 @@
 - 使用原 Planner、DAG 和 Orchestrator，与模拟证据模型跑通两个有依赖的任务及原 Summarizer；不调用外部 LLM。
 - 完整模式测试使用原记忆、压缩与 Red-Blue 模块，只有模型响应和 embedder 被替换为测试对象；成功保存 SQLite 和审查历史。这不是语义压缩效果或审查准确性的验证。
 - 使用固定库版本构造 SFTConfig、GRPOConfig、实际 SFTTrainer 与 GRPOTrainer。用微小随机 CPU 模型验证已有 PEFT 适配器的保存和继续加载，检查数据列与 collator。**没有调用 train()，也没有 optimizer 更新。**
-- 下载真实 Qwen 的 tokenizer/config（没有下载语言模型权重），使用其 chat template 运行人工样例 prepare。逐条检查 130 个提示 tokens 被 -100 屏蔽，只保留 21 个目标 tokens（JSON 与结束标记）参与损失。
+- 首次 Windows 检查只下载真实 Qwen 的 tokenizer/config，使用其 chat template 运行人工样例 prepare。逐条检查 130 个提示 tokens 被 -100 屏蔽，只保留 21 个目标 tokens（JSON 与结束标记）参与损失。
 - Ruff 静态检查、Python 编译、CLI help／mock、Bash 语法与 PowerShell 发布脚本语法检查。
 
 复查命令：
@@ -34,10 +34,20 @@ bash -n scripts/cloud/run_pipeline.sh
 
 轻量 CI 只安装 CPU 合约测试需要的依赖，跳过需要 Torch/TRL 的实际库测试。PEFT 对本地微小随机测试模型保存时可能提示没有基础模型 config 路径；这是测试构造方式的提示，不是从真实 Qwen 下载失败。
 
-## 待你在 AutoDL 完成
+## 2026-11-27 AutoDL 准备验收
 
-- [ ] 在 Python 3.11 新环境安装 CUDA wheel 与依赖，`pip check` 无冲突，`cloud_research check` 显示 GPU/BF16 支持。
-- [ ] 下载真实基础模型，准备完整真实 HotpotQA 数据，核对 manifest 的数量、覆盖率和来源指纹。
+- 新实例为 RTX 4090 24GB、容器内存上限 120GiB，Python 3.12.3、PyTorch 2.9.1+cu128；CUDA 与 BF16 可用，依赖检查无冲突。完整测试为 **31 passed, 1 warning in 8.11s**。
+- 下载并核验真实 Qwen 权重，单个 safetensors 文件 3,087,467,144 字节、338 个张量；原始 HotpotQA 两份文件的 SHA256 与固定版本一致。
+- 完成真实数据准备：SFT 4,428 条、GRPO 891 条、dev 500 条、test 500 条。拒绝并审计 2 条无法映射支持事实的训练候选，再按固定顺序补足有效候选。SFT/GRPO 的后续预算过滤分别剔除 572/109 条。
+- 数据准备耗时 603.79 秒，准备子进程峰值 RSS 617.87MiB。这不是 GPU 训练时间或训练显存。
+- 四个划分的文件 hash、ID/规范化问题不重叠、提示词重建、1536 token 提示预算、可见引用 ID、训练 gold 覆盖和 SFT 损失掩码均通过检查。dev/test 平均支持事实覆盖率分别为 0.95047/0.95343，是数据覆盖率，不是模型准确率。
+- 完成一次真实 4-bit GPU 推理：人工示例输出 Northbridge 及 E1/E2 引用，但包含 Markdown 代码围栏，因此严格 JSON 解析未通过。该检查证明量化加载和生成链路可运行，不能当作基准成绩。耗时 8.53 秒，PyTorch 记录的峰值已分配张量显存 1.438GiB，不代表整卡占用或训练峰值。
+- 模拟 Agent 跑通原 DAG 的两个依赖任务及合成步骤。没有启动 SFT/GRPO、没有更新模型参数，也没有创建真实 SwanLab 训练实验。
+
+## 仍待真实训练验收
+
+- [x] 在 AutoDL Python 3.12.3 环境确认 CUDA/BF16、依赖和测试；Python 3.11 完整训练路径尚未实测。
+- [x] 下载真实基础模型，准备真实 HotpotQA 数据，核对 manifest 的数量、覆盖率和来源指纹。
 - [ ] 在默认 24GB 或短上下文配置下实际启动 SFT，确认 finite loss、非零 trainable params、显存未溢出。
 - [ ] SwanLab 云端显示真实 SFT loss、学习率、显存；不要把 offline 或 mock 当作云端成果。
 - [ ] SFT 生成 final 和完整 checkpoint；中断后从 checkpoint 恢复，检查 global_step／学习率继续。
@@ -47,4 +57,4 @@ bash -n scripts/cloud/run_pipeline.sh
 - [ ] 本地材料、真实联网、完整记忆／压缩／红蓝模式生成报告，人工抽查 trace、引用与原文。
 - [ ] 如需导出，检查合并权重加载后与适配器推理结果一致（容许浮点精度差异）。
 
-未运行真实训练、GPU 推理、GPU 恢复训练或云端实验，没有租卡、没有填写实验分数。真实租卡时间、费用、吞吐量、峰值显存、改进幅度均待实测。
+已完成单条人工示例 GPU 推理，未运行真实训练、GPU 恢复训练或 SwanLab 云端训练实验，没有填写实验分数。真实训练耗时、吞吐量、峰值训练显存和效果改进幅度均待实测。
